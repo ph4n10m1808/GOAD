@@ -154,6 +154,10 @@ boxes.append(
               :dev => 'hdd', :path => box[:exchange_iso]
           end
         end
+        # Cirrus is slow on Windows guests. Plain VGA needs no extra driver.
+        libvirt.video_type = 'vga'
+        # Keep the virtio balloon enabled; its statistics period is set below.
+        libvirt.memballoon_enabled = true
         libvirt.storage_pool_name = goad_storage_pool
         libvirt.snapshot_pool_name = goad_storage_pool
         libvirt.default_prefix = box[:name].start_with?("#{lab_name}-") ? "" : "#{lab_name}-"
@@ -162,12 +166,29 @@ boxes.append(
           libvirt.clock_offset = 'localtime'
           # libvirt requires this timer whenever the Hyper-V stimer feature is enabled.
           libvirt.clock_timer :name => 'hypervclock', :present => 'yes'
+          # Drop the emulated HPET and let missed RTC ticks catch up; this
+          # lowers idle CPU on Windows guests.
+          libvirt.clock_timer :name => 'hpet', :present => 'no'
+          libvirt.clock_timer :name => 'rtc', :tickpolicy => 'catchup'
+          libvirt.clock_timer :name => 'pit', :tickpolicy => 'delay'
           libvirt.hyperv_feature :name => 'stimer',  :state => 'on'
           libvirt.hyperv_feature :name => 'relaxed', :state => 'on'
           libvirt.hyperv_feature :name => 'vapic',   :state => 'on'
           libvirt.hyperv_feature :name => 'vpindex', :state => 'on'
           libvirt.hyperv_feature :name => 'synic',   :state => 'on'
         end
+      end
+
+      # libvirt has no balloon statistics period in vagrant-libvirt, so set it
+      # after boot. Without it the host sees no guest memory figures.
+      balloon_domain = box[:name].start_with?("#{lab_name}-") ? box[:name] : "#{lab_name}-#{box[:name]}"
+      target.trigger.after :up do |trigger|
+        trigger.name = "Enable balloon statistics"
+        trigger.info = "Setting balloon statistics period on #{balloon_domain}"
+        trigger.run = {
+          inline: "virsh -c qemu:///system dommemstat #{balloon_domain} --period 5 --live --config"
+        }
+        trigger.exit_codes = [0, 1]
       end
 
       target.vm.box_download_insecure = false
