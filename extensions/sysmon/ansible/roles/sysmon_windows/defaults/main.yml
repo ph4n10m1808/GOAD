@@ -18,6 +18,10 @@ sysmon_config_checksum: "055febc600e6d7448cdf3812307275912927a62b1f94d0d933b64b2
 # Set false to use the original upstream selective NetworkConnect filters.
 sysmon_network_connect_all: true
 
+# GOAD lab: log LSASS access (10), suspicious image loads (7) and deleted staging files (26), which the pinned config leaves off.
+# Set false to keep the pinned upstream behavior for these events.
+sysmon_soc_detection_rules: true
+
 # On uninstall, Windows Event Logs (System32\winevt\Logs) are always preserved;
 # set false to also keep the C:\Sysmon binary/config install directory.
 sysmon_remove_install_directory: true

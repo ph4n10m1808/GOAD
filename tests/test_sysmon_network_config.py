@@ -17,10 +17,20 @@ SOURCE = '''<!-- vendor attribution retained -->
 <RuleGroup name="unchanged" groupRelation="or"><DnsQuery onmatch="exclude" /></RuleGroup>
 </EventFiltering></Sysmon>'''
 
+SOC_SOURCE = SOURCE.replace('</EventFiltering>', """<RuleGroup name="" groupRelation="or"><ProcessAccess onmatch="include">
+<!--NOTE: nothing logged-->
+</ProcessAccess></RuleGroup>
+<RuleGroup name="" groupRelation="or"><ImageLoad onmatch="include">
+<!--NOTE: nothing logged-->
+</ImageLoad></RuleGroup>
+<RuleGroup name="" groupRelation="or"><PipeEvent onmatch="include"><PipeName condition="contains all">MSSE-;-server</PipeName></PipeEvent></RuleGroup>
+<RuleGroup name="" groupRelation="or"><ProcessTampering onmatch="exclude"><Image condition="is">x.exe</Image></ProcessTampering></RuleGroup>
+</EventFiltering>""")
+
 
 @unittest.skipUnless(shutil.which('pwsh'), 'Native PowerShell is required')
 class SysmonNetworkConfigTest(unittest.TestCase):
-    def run_script(self, source=SOURCE, mode='true', bad_hash=False, repeats=1, same_path=False):
+    def run_script(self, source=SOURCE, mode='true', bad_hash=False, repeats=1, same_path=False, soc='false'):
         with tempfile.TemporaryDirectory(prefix='sysmon-network-check-') as directory:
             directory = Path(directory)
             origin, destination = directory/'upstream.xml', directory/'managed.xml'
@@ -35,7 +45,7 @@ class SysmonNetworkConfigTest(unittest.TestCase):
 $states=@();$failure=$null
 try {
 ''' + f'''for($i=0;$i -lt {repeats};$i++) {{
-    & {quote(SCRIPT)} -SourcePath {quote(origin)} -DestinationPath {quote(destination)} -ExpectedSha256 '{expected}' -NetworkConnectAll ${mode}
+    & {quote(SCRIPT)} -SourcePath {quote(origin)} -DestinationPath {quote(destination)} -ExpectedSha256 '{expected}' -NetworkConnectAll ${mode} -SocDetectionRules ${soc}
     $states+=@{{changed=$Ansible.Changed;result=$Ansible.Result}}
 }}
 ''' + '''} catch {$failure=$_.Exception.Message}
@@ -86,6 +96,25 @@ try {
         result = self.run_script(source=SOURCE.replace('</EventFiltering>','<NetworkConnect onmatch="exclude" /></EventFiltering>'))
         self.assertIn('layout differs', result['failure'])
         self.assertIsNone(result['output'])
+
+    def test_soc_rules_enable_events_7_10_26(self):
+        result = self.run_script(source=SOC_SOURCE, soc='true')
+        self.assertIsNone(result['failure'])
+        out = result['output']
+        self.assertIn('<TargetImage condition="is">C:\\Windows\\system32\\lsass.exe</TargetImage>', out)
+        self.assertIn('SOC Event ID 7', out)
+        self.assertIn('<FileDeleteDetected onmatch="include">', out)
+        self.assertIn('\\PSEXESVC', out)
+        self.assertIn('schemaversion="4.90"', out)
+        self.assertNotIn('nothing logged', out)
+
+    def test_soc_rules_are_idempotent(self):
+        result = self.run_script(source=SOC_SOURCE, soc='true', repeats=2)
+        self.assertEqual([r['changed'] for r in result['states']], [True, False])
+
+    def test_soc_rules_refuse_a_changed_layout(self):
+        result = self.run_script(source=SOURCE, soc='true')
+        self.assertIn('Pinned Sysmon layout differs', result['failure'])
 
 
 if __name__ == '__main__':

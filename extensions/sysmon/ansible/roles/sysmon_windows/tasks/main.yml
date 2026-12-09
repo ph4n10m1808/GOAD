@@ -58,6 +58,7 @@
       DestinationPath: "{{ sysmon_config_path }}"
       ExpectedSha256: "{{ sysmon_config_checksum }}"
       NetworkConnectAll: "{{ sysmon_network_connect_all | bool }}"
+      SocDetectionRules: "{{ sysmon_soc_detection_rules | bool }}"
     error_action: stop
   register: sysmon_effective_config
 

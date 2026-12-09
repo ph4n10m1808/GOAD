@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$SourcePath,
     [Parameter(Mandatory=$true)][string]$DestinationPath,
     [Parameter(Mandatory=$true)][string]$ExpectedSha256,
-    [bool]$NetworkConnectAll = $true
+    [bool]$NetworkConnectAll = $true,
+    [bool]$SocDetectionRules = $false
 )
 $ErrorActionPreference = 'Stop'
 $Ansible.Changed = $false
@@ -36,6 +37,48 @@ if ($NetworkConnectAll) {
         throw 'The managed Sysmon network filter is not collect-all Event ID 3'
     }
 }
+if ($SocDetectionRules) {
+    # The pinned source ships ProcessAccess (10) and ImageLoad (7) as empty include groups, so they log nothing.
+    # Replace exactly those two groups, add offensive pipe names, and add FileDeleteDetected (26, logs only, keeps no copy).
+    function Set-OnlyOnce([string]$Text, [string]$Pattern, [string]$Replacement) {
+        if ([regex]::Matches($Text, $Pattern).Count -ne 1) { throw "Pinned Sysmon layout differs for: $Pattern" }
+        return [regex]::Replace($Text, $Pattern, { param($m) $Replacement })
+    }
+    $processAccess = @'
+<RuleGroup name="SOC Event ID 10 - access to LSASS" groupRelation="or"><ProcessAccess onmatch="include"><TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage></ProcessAccess></RuleGroup>
+	<RuleGroup name="SOC Event ID 10 - expected LSASS readers" groupRelation="or"><ProcessAccess onmatch="exclude">
+			<SourceImage condition="end with">\MsMpEng.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\system32\wbem\WmiPrvSE.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\system32\csrss.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\system32\wininit.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\system32\services.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\system32\winlogon.exe</SourceImage>
+			<SourceImage condition="is">C:\Windows\Sysmon64.exe</SourceImage>
+			<SourceImage condition="is">C:\Program Files\Elastic\Endpoint\elastic-endpoint.exe</SourceImage>
+			<Rule name="svchost read-only query" groupRelation="and"><SourceImage condition="is">C:\Windows\system32\svchost.exe</SourceImage><GrantedAccess condition="is">0x1000</GrantedAccess></Rule>
+		</ProcessAccess></RuleGroup>
+'@
+    $imageLoad = @'
+<RuleGroup name="SOC Event ID 7 - suspicious image loads" groupRelation="or"><ImageLoad onmatch="include">
+			<Rule name="Unsigned library from a user-writable path" groupRelation="and"><Signed condition="is">false</Signed><ImageLoaded condition="contains any">\Users\;\ProgramData\;\Windows\Temp\</ImageLoaded></Rule>
+			<Rule name="Minidump library outside system folders" groupRelation="and"><ImageLoaded condition="end with">\dbgcore.dll</ImageLoaded><Image condition="excludes any">\Windows\System32\;\Windows\SysWOW64\;\Program Files\</Image></Rule>
+			<Rule name="PowerShell engine in a non-PowerShell process" groupRelation="and"><ImageLoaded condition="contains">System.Management.Automation</ImageLoaded><Image condition="excludes any">\powershell.exe;\powershell_ise.exe;\wsmprovhost.exe;\sdiagnhost.exe</Image></Rule>
+		</ImageLoad></RuleGroup>
+'@
+    $fileDelete = @'
+<RuleGroup name="SOC Event ID 26 - deleted scripts, binaries and dumps" groupRelation="or"><FileDeleteDetected onmatch="include">
+			<Rule name="Executable content or dump removed from a staging folder" groupRelation="and"><TargetFilename condition="end with any">.exe;.dll;.ps1;.bat;.cmd;.vbs;.js;.hta;.dmp</TargetFilename><TargetFilename condition="contains any">\Temp\;\Users\Public\;\ProgramData\;\Windows\Tasks\</TargetFilename></Rule>
+		</FileDeleteDetected></RuleGroup>
+	
+'@
+    $wanted = Set-OnlyOnce $wanted '<RuleGroup name="" groupRelation="or">\s*<ProcessAccess onmatch="include">\s*(?:<!--.*?-->\s*)?</ProcessAccess>\s*</RuleGroup>\s*' $processAccess
+    $wanted = Set-OnlyOnce $wanted '<RuleGroup name="" groupRelation="or">\s*<ImageLoad onmatch="include">\s*(?:<!--.*?-->\s*)?</ImageLoad>\s*</RuleGroup>\s*' $imageLoad
+    $pipe = '<PipeName condition="contains all">MSSE-;-server</PipeName>'
+    $wanted = Set-OnlyOnce $wanted ([regex]::Escape($pipe)) ($pipe + "`n`t`t`t" + '<PipeName condition="contains any">\PSEXESVC;\msagent_;\postex_;\status_</PipeName>')
+    $wanted = Set-OnlyOnce $wanted '(?=<RuleGroup name="" groupRelation="or">\s*<ProcessTampering )' $fileDelete
+    $wanted = Set-OnlyOnce $wanted '<Sysmon schemaversion="[0-9.]+">' '<Sysmon schemaversion="4.90">'
+    [void][xml]$wanted
+}
 $changed = -not (Test-Path -LiteralPath $DestinationPath)
 if (-not $changed) { $changed = [IO.File]::ReadAllText($DestinationPath) -cne $wanted }
 if ($changed) {
@@ -52,4 +95,4 @@ if ($changed) {
     }
 }
 $Ansible.Changed = $changed
-$Ansible.Result = @{network_connect_all=$NetworkConnectAll;configuration_sha256=(Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash}
+$Ansible.Result = @{network_connect_all=$NetworkConnectAll;soc_detection_rules=$SocDetectionRules;configuration_sha256=(Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash}
