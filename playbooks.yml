@@ -14,6 +14,8 @@ NHA:
   - servers.yml
   - security.yml
   - vulnerabilities.yml
+  # Remove the VirtualBox Guest Additions left in the imported boxes
+  - vbox_guest_removal.yml
 
 SCCM:
   - build.yml
@@ -44,6 +46,8 @@ SCCM:
   - sccm-pxe.yml
   # replay client install fix some issue in enrollment for CLIENT
   - sccm-client.yml
+  # Remove the VirtualBox Guest Additions left in the imported boxes
+  - vbox_guest_removal.yml
 
 GOAD-Mini:
   - build.yml
@@ -55,6 +59,8 @@ GOAD-Mini:
   - ad-acl.yml
   - security.yml
   - vulnerabilities.yml
+  # Remove the VirtualBox Guest Additions left in the imported boxes
+  - vbox_guest_removal.yml
 
 DRACARYS:
   - build.yml
@@ -71,6 +77,8 @@ DRACARYS:
   - vulnerabilities.yml
   - reboot.yml
   - glpi.yml
+  # Remove the VirtualBox Guest Additions left in the imported boxes
+  - vbox_guest_removal.yml
 
 default:
   - build.yml
@@ -91,3 +99,5 @@ default:
   - servers.yml
   - security.yml
   - vulnerabilities.yml
+  # Remove the VirtualBox Guest Additions left in the imported boxes
+  - vbox_guest_removal.yml

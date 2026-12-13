@@ -1,0 +1,58 @@
+- name: Look for the Guest Additions uninstaller
+  ansible.windows.win_stat:
+    path: '{{ vbox_guest_dir }}\uninst.exe'
+  register: vbox_uninstaller
+
+- name: Look for leftover VirtualBox services
+  ansible.windows.win_shell: |
+    (Get-Service -Name 'VBox*' -ErrorAction SilentlyContinue | Measure-Object).Count
+  register: vbox_services
+  changed_when: false
+
+- name: Uninstall the Guest Additions
+  when: vbox_uninstaller.stat.exists or (vbox_services.stdout | trim | int) > 0
+  block:
+    - name: Stop and disable VBoxService
+      ansible.windows.win_service:
+        name: VBoxService
+        state: stopped
+        start_mode: disabled
+      failed_when: false
+
+    # _?= keeps the NSIS uninstaller in the foreground, so the task returns when it has finished (3010 asks for a reboot).
+    - name: Run the silent uninstaller
+      ansible.windows.win_command: '"{{ vbox_guest_dir }}\uninst.exe" /S _?={{ vbox_guest_dir }}'
+      when: vbox_uninstaller.stat.exists
+      register: vbox_uninstall
+      failed_when: vbox_uninstall.rc not in [0, 3010]
+
+    - name: Delete the installation folder
+      ansible.windows.win_file:
+        path: '{{ vbox_guest_dir }}'
+        state: absent
+
+    - name: Remove the Oracle publisher certificates that the installer trusted
+      ansible.windows.win_shell: |
+        $removed = 0
+        foreach ($store in 'TrustedPublisher', 'Root', 'CA') {
+          Get-ChildItem "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Subject -match 'O=Oracle Corporation' -and $_.Subject -match 'OU=Virtualbox' } |
+            ForEach-Object { Remove-Item -LiteralPath $_.PSPath -Force; $removed++ }
+        }
+        $removed
+      register: vbox_certs
+      changed_when: (vbox_certs.stdout | trim | int) > 0
+
+    - name: Reboot once so the guest drivers unload
+      ansible.windows.win_reboot:
+        reboot_timeout: 900
+      when: vbox_guest_reboot
+
+- name: Confirm that no VirtualBox service or folder remains
+  ansible.windows.win_shell: |
+    $left = @(Get-Service -Name 'VBox*' -ErrorAction SilentlyContinue)
+    if (Test-Path -LiteralPath '{{ vbox_guest_dir }}') { $left += 'folder' }
+    $left.Count
+  register: vbox_left
+  changed_when: false
+  failed_when: (vbox_left.stdout | trim | int) > 0

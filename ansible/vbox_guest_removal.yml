@@ -1,0 +1,9 @@
+---
+# Last step of every lab: the imported Windows boxes still carry the Oracle VM VirtualBox Guest Additions, which have no use on
+# libvirt, Proxmox or the cloud providers. One machine at a time, so the domain controllers never reboot together.
+- name: Remove the VirtualBox Guest Additions from the Windows machines
+  hosts: domain
+  gather_facts: false
+  serial: 1
+  roles:
+    - { role: 'vbox_guest_removal', tags: 'vbox_guest_removal' }

@@ -45,17 +45,16 @@ if ($SocDetectionRules) {
         return [regex]::Replace($Text, $Pattern, { param($m) $Replacement })
     }
     $processAccess = @'
-<RuleGroup name="SOC Event ID 10 - access to LSASS" groupRelation="or"><ProcessAccess onmatch="include"><TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage></ProcessAccess></RuleGroup>
-	<RuleGroup name="SOC Event ID 10 - expected LSASS readers" groupRelation="or"><ProcessAccess onmatch="exclude">
-			<SourceImage condition="end with">\MsMpEng.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\system32\wbem\WmiPrvSE.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\system32\csrss.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\system32\wininit.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\system32\services.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\system32\winlogon.exe</SourceImage>
-			<SourceImage condition="is">C:\Windows\Sysmon64.exe</SourceImage>
-			<SourceImage condition="is">C:\Program Files\Elastic\Endpoint\elastic-endpoint.exe</SourceImage>
-			<Rule name="svchost read-only query" groupRelation="and"><SourceImage condition="is">C:\Windows\system32\svchost.exe</SourceImage><GrantedAccess condition="is">0x1000</GrantedAccess></Rule>
+<RuleGroup name="SOC Event ID 10 - access to LSASS" groupRelation="or"><ProcessAccess onmatch="include">
+			<Rule name="LSASS opened by a process outside the expected readers" groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<SourceImage condition="excludes any">\MsMpEng.exe;\system32\wbem\WmiPrvSE.exe;\system32\csrss.exe;\system32\wininit.exe;\system32\services.exe;\system32\winlogon.exe;\system32\svchost.exe;\Windows\Sysmon64.exe;\Program Files\Elastic\Endpoint\;\Program Files\Elastic\Agent\;\system32\taskhostw.exe;\Exchange Server\V15\Bin\Microsoft.Exchange.Diagnostics.Service.exe</SourceImage>
+			</Rule>
+			<Rule name="svchost opening LSASS with more than read-only query access" groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<SourceImage condition="is">C:\Windows\system32\svchost.exe</SourceImage>
+				<GrantedAccess condition="is not">0x1000</GrantedAccess>
+			</Rule>
 		</ProcessAccess></RuleGroup>
 '@
     $imageLoad = @'

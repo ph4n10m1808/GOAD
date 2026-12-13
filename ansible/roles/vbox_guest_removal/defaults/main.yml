@@ -1,0 +1,3 @@
+vbox_guest_dir: 'C:\Program Files\Oracle\VirtualBox Guest Additions'
+# The guest drivers are only fully gone after a reboot.
+vbox_guest_reboot: true
