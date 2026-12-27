@@ -12,15 +12,22 @@ From the GOAD console:
 install_extension sysmon
 ```
 
-The role is idempotent: it installs Sysmon when absent and reapplies only a changed effective configuration. The Sysmon binary is also checked for a valid Microsoft Authenticode signature before installation.
+The role is idempotent: it installs Sysmon when absent and loads the configuration only when the running one differs. The Sysmon binary is also checked for a valid Microsoft Authenticode signature before installation.
 
-## Network connections: Event ID 3
+## One configuration file
 
-`sysmon_network_connect_all: true` records all NetworkConnect events for the GOAD lab. The pinned upstream policy already records a selective subset; this option replaces only its two NetworkConnect rule groups with one native empty exclude filter. Other event filters and the upstream attribution stay unchanged. This increases network event volume; it does not enable a response action or change lab vulnerabilities.
+`ansible/roles/sysmon_windows/files/sysmonconfig-export.xml` is the only Sysmon configuration of the lab. It is the pinned SwiftOnSecurity file with these groups changed (search for `SOC Event ID`):
 
-The checksum-verified original is retained separately as `sysmonconfig-upstream.xml`; `sysmonconfig-export.xml` is the managed effective policy. Generation stops if the pinned hash or network-filter structure differs. Set `sysmon_network_connect_all: false` to use the original selective upstream policy. Native `Sysmon64.exe -c` applies a changed policy on an already installed service; no service reinstall is required. [Elastic Event ID 3 guidance](https://www.elastic.co/docs/reference/security/prebuilt-rules/audit_policies/windows/sysmon_eventid3_network_connection).
+| Events | Collected |
+| ------ | --------- |
+| 3      | All network connections |
+| 7      | Unsigned libraries in user-writable paths, libraries outside Windows and Program Files, `dbgcore.dll`, PowerShell engine in other processes, libraries in `Windows\Temp`, unsigned libraries in Windows utilities and the names the detection rules look for |
+| 10     | Access to LSASS, injected code opening a process, credential-dump access to `svchost.exe` |
+| 17, 18 | All named pipes |
+| 26     | Deleted tools, logs, backups and shell history |
+| 29     | New executables in staging folders |
 
-Source preparation does not install Sysmon or enroll Elastic Agent. Verify the active native configuration, a fresh local Event ID 3 and downstream collection after a separately selected deployment.
+Edit this file and run the extension again. The role copies it to `C:\Sysmon\sysmonconfig-export.xml` and loads it whenever the hash of the loaded configuration differs. Do not load a second file by hand.
 
 ## ELK monitoring
 

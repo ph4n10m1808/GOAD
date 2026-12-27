@@ -32,6 +32,13 @@ class SysmonExtensionTest(unittest.TestCase):
         )
         self.assertIn("renderXml = true", inputs)
 
+    def test_log_auditing_runs_again_once_sysmon_exists(self):
+        tasks = (SYSMON_EXTENSION / "ansible/roles/sysmon_windows/tasks/main.yml").read_text()
+        script = (SYSMON_EXTENSION / "ansible" / "../../elastic_agent/ansible/roles"
+                  / "elastic_agent_windows/files/Configure-SocAuditing.ps1")
+        self.assertIn("Channels\\Microsoft-Windows-Sysmon/Operational", script.read_text())
+        self.assertGreater(tasks.index("Configure-SocAuditing.ps1"), tasks.index("-accepteula -i"))
+
     def test_elk_no_longer_installs_sysmon(self):
         elk_tasks = (
             PROJECT_ROOT

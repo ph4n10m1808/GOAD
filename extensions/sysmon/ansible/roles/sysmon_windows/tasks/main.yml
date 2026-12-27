@@ -31,36 +31,18 @@
   ansible.windows.win_powershell:
     script: |
       $signature = Get-AuthenticodeSignature -LiteralPath '{{ sysmon_executable_path }}'
+      # Sysmon 15.31 is signed by 'Microsoft Windows Publisher', earlier releases by 'Microsoft Corporation'.
       if ($signature.Status -ne 'Valid' -or
-          $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
-          throw "Sysmon64.exe does not have a valid Microsoft Corporation Authenticode signature"
+          $signature.SignerCertificate.Subject -notmatch '^CN=(Microsoft Corporation|Microsoft Windows Publisher), O=Microsoft Corporation(,|$)') {
+          throw "Sysmon64.exe does not have a valid Microsoft signature: $($signature.Status), $($signature.SignerCertificate.Subject)"
       }
       $Ansible.Changed = $false
   when: not sysmon_service.exists
 
-- name: Download the pinned SwiftOnSecurity Sysmon configuration
-  ansible.windows.win_get_url:
-    url: "{{ sysmon_config_url }}"
-    dest: "{{ sysmon_upstream_config_path }}"
-    checksum: "{{ sysmon_config_checksum }}"
-    checksum_algorithm: sha256
-    force: false
-  register: sysmon_upstream_config
-  until: sysmon_upstream_config is succeeded
-  retries: 3
-  delay: 5
-
-- name: Prepare the managed Sysmon network connection policy
-  ansible.windows.win_powershell:
-    script: "{{ lookup('file', 'Prepare-SysmonConfig.ps1') }}"
-    parameters:
-      SourcePath: "{{ sysmon_upstream_config_path }}"
-      DestinationPath: "{{ sysmon_config_path }}"
-      ExpectedSha256: "{{ sysmon_config_checksum }}"
-      NetworkConnectAll: "{{ sysmon_network_connect_all | bool }}"
-      SocDetectionRules: "{{ sysmon_soc_detection_rules | bool }}"
-    error_action: stop
-  register: sysmon_effective_config
+- name: Copy the one Sysmon configuration of the lab
+  ansible.windows.win_copy:
+    src: sysmonconfig-export.xml
+    dest: "{{ sysmon_config_path }}"
 
 - name: Install Sysmon with the SwiftOnSecurity configuration
   ansible.windows.win_command: >-
@@ -69,14 +51,23 @@
     chdir: "{{ sysmon_install_location }}"
   when: not sysmon_service.exists
 
-- name: Apply an updated SwiftOnSecurity configuration
-  ansible.windows.win_command: >-
-    "{{ sysmon_executable_path }}" -c "{{ sysmon_config_path }}"
-  args:
-    chdir: "{{ sysmon_install_location }}"
-  when:
-    - sysmon_service.exists
-    - sysmon_effective_config.changed
+# Compares with the loaded configuration, so one loaded by hand from another file is replaced too.
+- name: Load the configuration when Sysmon runs a different one
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $wanted = 'SHA256=' + (Get-FileHash -LiteralPath '{{ sysmon_config_path }}' -Algorithm SHA256).Hash
+      $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysmonDrv\Parameters'
+      if ((Get-ItemProperty -LiteralPath $key).ConfigHash -ne $wanted) {
+          $ErrorActionPreference = 'Continue'
+          $output = & '{{ sysmon_executable_path }}' -accepteula -c '{{ sysmon_config_path }}' 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Sysmon refused the configuration: $output" }
+          $loaded = (Get-ItemProperty -LiteralPath $key).ConfigHash
+          if ($loaded -ne $wanted) { throw "Sysmon loaded $loaded, expected $wanted" }
+          $Ansible.Changed = $true
+      }
+  when: sysmon_service.exists
 
 - name: Ensure the Sysmon service is enabled and running
   ansible.windows.win_service:
@@ -93,3 +84,11 @@
           throw 'The Sysmon Operational event channel is disabled'
       }
       $Ansible.Changed = $false
+
+# lab_auditing runs before Sysmon exists, so the audit entries on the Sysmon log keys can only be set here.
+- name: Audit changes to the Sysmon log configuration
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', playbook_dir ~ '/../../elastic_agent/ansible/roles/elastic_agent_windows/files/Configure-SocAuditing.ps1') }}"
+  register: sysmon_soc_auditing
+  changed_when: (sysmon_soc_auditing.output[0] | from_json).changed | length > 0
+  when: inventory_hostname in groups.get('lab_auditing', [])
