@@ -36,6 +36,16 @@
     ansible_become_password: "{{ lab.domains[lab.hosts[dict_key].domain].domain_password }}"
   when: inventory_hostname in groups.get('dc', [])
 
+- name: Audit the creation of directory and DNS objects
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', 'Configure-LabDirectoryCreationAuditing.ps1') }}"
+  vars:
+    ansible_become: true
+    ansible_become_method: runas
+    ansible_become_user: "{{ lab.hosts[dict_key].domain }}\\{{ admin_user }}"
+    ansible_become_password: "{{ lab.domains[lab.hosts[dict_key].domain].domain_password }}"
+  when: inventory_hostname in groups.get('dc', [])
+
 - name: Audit selected gMSA changes and managed-password reads
   ansible.windows.win_powershell:
     script: "{{ lookup('file', 'Configure-LabGmsaAuditing.ps1') }}"

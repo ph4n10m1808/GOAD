@@ -1,0 +1,7 @@
+---
+soc_accounts_domain: "{{ lab.hosts[dict_key].domain }}"
+# Each domain has its own soc_soar password; the root keeps the original file name.
+soc_accounts_soar_file: "{{ 'soc_soar' if inventory_hostname in groups.get('parent_dc', []) else 'soc_soar.' ~ soc_accounts_domain }}"
+# Private files of the SOC repository around this submodule: the first feeds Fleet, the second feeds Shuffle.
+soc_accounts_siem_env: "{{ playbook_dir }}/../../../deploy/soc/elk/.env"
+soc_accounts_soar_json: "{{ playbook_dir }}/../../../.soc-runtime/soar-ad-credentials.json"

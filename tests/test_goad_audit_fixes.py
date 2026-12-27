@@ -85,8 +85,12 @@ class GoadAuditFixesTest(unittest.TestCase):
                 configure(root, options={'ip': '192.168.50.10', 'token_file': str(link_path), 'crt': '/missing', 'version': '9.5.6'})
 
         tasks = (ROOT / 'extensions/elastic_agent/ansible/roles/elastic_agent_windows/tasks/main.yml').read_text()
-        self.assertNotIn('--enrollment-token={{', tasks)
-        self.assertIn('FLEET_ENROLLMENT_TOKEN:', tasks)
+        # The agent ignores FLEET_ENROLLMENT_TOKEN outside its container command and would install standalone.
+        self.assertNotIn('FLEET_ENROLLMENT_TOKEN', tasks)
+        for command in ('install --non-interactive', 'enroll --force'):
+            task = tasks[tasks.index(command):].split('- name:')[0]
+            self.assertIn('--enrollment-token={{', task)
+            self.assertIn('no_log: true', task)
 
     def test_gd08_storage_env_overrides_and_portable_docs(self):
         with patch.dict(os.environ, {
@@ -189,7 +193,7 @@ class GoadAuditFixesTest(unittest.TestCase):
         self.assertNotIn('\ntests/\n', gitignore)
 
         sysmon_tasks = (ROOT / 'extensions/sysmon/ansible/roles/sysmon_windows/tasks/main.yml').read_text()
-        self.assertIn('CN=Microsoft Corporation', sysmon_tasks)
+        self.assertIn('CN=(Microsoft Corporation|Microsoft Windows Publisher), O=Microsoft Corporation', sysmon_tasks)
         self.assertIn('sysmon_archive_checksum', sysmon_tasks)
 
         esc7 = (ROOT / 'ansible/roles/vulns/adcs_esc7/tasks/main.yml').read_text()
@@ -234,10 +238,6 @@ class GoadAuditFixesTest(unittest.TestCase):
         for lab_name in ('MINILAB', 'NHA', 'SCCM', 'TEMPLATE'):
             vf = (ROOT / f'ad/{lab_name}/providers/libvirt/Vagrantfile').read_text()
             self.assertIn(':box_version', vf)
-
-        nft_conf = (ROOT / 'template/provider/libvirt/soc-bridge-nftables.conf').read_text()
-        self.assertIn('virbr50', nft_conf)
-        self.assertIn('table inet goad_soc_isolation', nft_conf)
 
         cert_audit = (ROOT / 'ansible/roles/settings/lab_auditing/files/Configure-LabCertificateObjectAuditing.ps1').read_text()
         self.assertIn('$TemplateNames', cert_audit)

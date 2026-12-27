@@ -143,8 +143,7 @@ The pool target is validated before starting Vagrant; an incorrect target stops 
 
 ## Network isolation and lab credential boundary
 
-- **SOC bridge isolation (`soc-dedicated-es-private` / `virbr50`).** Review the bridge, guest addresses and published ports in `template/provider/libvirt/soc-bridge-nftables.conf` before applying it on the host. The rule filters IP traffic arriving from `virbr50` before Docker translates the destination. Only the four configured guest addresses can reach the gateway's Fleet TCP 8220 and Elasticsearch TCP 9200 ports through this bridge. Keep the configured Fleet and Elasticsearch hostnames for TLS verification. Management and AD interfaces, and frames switched directly between bridge peers, are outside this rule's scope.
-- Run `pkexec /usr/sbin/nft -c -f "$PWD/template/provider/libvirt/soc-bridge-nftables.conf"` from the GOAD root to validate without applying. After operator approval, load the file by omitting `-c`. Verify agent check-in and fresh event ingestion from each running guest, then confirm blocked service ports through the same source interface. Roll back only this table with `pkexec /usr/sbin/nft delete table inet goad_soc_isolation`. Loading this file manually configures the current boot.
+- **Isolation from the SOC:** the lab machines have one network card, on the AD network. OPNsense is their gateway and allows only the SOC telemetry ports. No host firewall rule is needed on `virbr50`.
 - **Inherited GOAD credentials and WinRM transport:** Default GOAD domain/local accounts (`vagrant`/`vagrant`, lab AD passwords) and `config.winrm.ssl_peer_verification = false` are intentional isolated-lab conventions for local Vagrant provisioning. Never bridge GOAD lab networks directly to untrusted networks or reuse lab credentials outside this isolated lab.
 
 GOAD refreshes the selected lab pool before starting Vagrant. This removes stale libvirt metadata left behind when a failed upload deletes a volume file.
@@ -227,7 +226,7 @@ Static guest addresses:
 
 The NIC is present from the first VM definition. Windows configures its static
 address after the VirtIO network transition, and verifies it again on later
-`vagrant up` runs. It receives the persistent gateway `192.168.50.1` with metric
+`vagrant up` runs. It receives the persistent gateway `192.168.50.3` with metric
 `2000`, so every NIC has a gateway while NAT remains preferred and the lab NIC
 remains the first fallback. DNS registration is disabled on the SOC NIC so its
 monitoring address is not published in AD DNS. GOAD-Light therefore does not

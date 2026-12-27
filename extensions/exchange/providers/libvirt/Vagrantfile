@@ -3,7 +3,7 @@ exchange_box[:exchange_iso] = File.expand_path(ENV.fetch('GOAD_EXCHANGE_ISO', Fi
 if "{{lab_name}}" == "GOAD-Light"
   exchange_box.merge!(
     :mem => 10 * 1024,
-    :soc_ip => "192.168.50.23", :soc_gateway => "192.168.50.1",
+    :soc_ip => "192.168.50.23", :soc_gateway => "192.168.50.3",
     :soc_mac => "52:54:00:50:20:23", :soc_network => "soc-dedicated-es-private"
   )
 end

@@ -46,10 +46,15 @@
         name: settings/lab_auditing
       when: inventory_hostname in groups.get('lab_auditing', [])
 
-    - name: Prepare unprivileged SOC identities on the selected root domain controller
+    - name: Trust the root certificate of the SOC gateway
+      ansible.builtin.include_role:
+        name: settings/soc_root_ca
+      when: inventory_hostname in groups.get('lab_auditing', [])
+
+    - name: Prepare the SOC identities on both domain controllers
       ansible.builtin.include_role:
         name: settings/soc_accounts
-      when: domain_name == 'GOAD-Light' and inventory_hostname in groups.get('parent_dc', []) and inventory_hostname in groups.get('lab_auditing', [])
+      when: domain_name == 'GOAD-Light' and inventory_hostname in groups.get('parent_dc', []) + groups.get('child_dc', []) and inventory_hostname in groups.get('lab_auditing', [])
 
     - name: Disable Windows Update after successful Windows lab provisioning
       ansible.builtin.include_role:

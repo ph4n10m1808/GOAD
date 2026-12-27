@@ -1,0 +1,18 @@
+# The SOC gateway uses Let's Encrypt. The lab loses Internet access behind OPNsense, so Windows cannot fetch this root by itself.
+- name: Trust the Let's Encrypt root of the SOC gateway
+  ansible.windows.win_powershell:
+    script: |
+      param([string]$Pem)
+      $ErrorActionPreference = 'Stop'
+      $bytes = [Convert]::FromBase64String(($Pem -replace '-----[A-Z ]+-----', '' -replace '\s', ''))
+      $certificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,$bytes)
+      $path = "Cert:\LocalMachine\Root\$($certificate.Thumbprint)"
+      $Ansible.Changed = -not (Test-Path $path)
+      if ($Ansible.Changed) {
+          $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+          $store.Open('ReadWrite')
+          try { $store.Add($certificate) } finally { $store.Close() }
+          if (-not (Test-Path $path)) { throw "Root certificate is still missing: $($certificate.Subject)" }
+      }
+    parameters:
+      Pem: "{{ lookup('file', 'isrg-root-x1.crt') }}"

@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory=$true)][Security.SecureString]$SiemPassword,
+    # Only the root domain has soc_siem: it reads the child domain through the trust.
+    [Security.SecureString]$SiemPassword,
     [Parameter(Mandatory=$true)][Security.SecureString]$SoarPassword,
     [bool]$SoarEnabled = $false,
     [string]$RecoverCreatedAccountGuid
@@ -8,7 +9,12 @@ $ErrorActionPreference = 'Stop'
 $Ansible.Changed = $false
 Import-Module ActiveDirectory
 $domain = Get-ADDomain
-if ($domain.DNSRoot -ne 'sevenkingdoms.local') { throw 'Expected the GOAD root domain; refusing another directory' }
+$names = switch ($domain.DNSRoot) {
+    'sevenkingdoms.local' { 'soc_siem', 'soc_soar' }
+    'north.sevenkingdoms.local' { 'soc_soar' }
+    default { throw 'Expected a GOAD-Light domain; refusing another directory' }
+}
+if ($names -contains 'soc_siem' -and -not $SiemPassword) { throw 'The root domain needs the soc_siem password' }
 $root = 'C:\ProgramData\Elastic\soc-service-accounts'
 if (-not (Test-Path -LiteralPath $root)) { [IO.Directory]::CreateDirectory($root) | Out-Null }
 $acl = Get-Acl -LiteralPath $root
@@ -45,9 +51,11 @@ foreach ($legacy in @('soc-siem','soc-soar')) {
         throw "Legacy account exists; review migration before creating underscore identities: $legacy"
     }
 }
-foreach ($name in @('soc_siem','soc_soar')) {
+foreach ($name in $names) {
     $expectedEnabled = ($name -eq 'soc_siem') -or $SoarEnabled
-    $description = if ($name -eq 'soc_siem') {'SOC SIEM read-only directory identity'} else {'SOC SOAR standby identity; response delegation not granted'}
+    $description = if ($name -eq 'soc_siem') {'SOC SIEM read-only directory identity'}
+        elseif ($SoarEnabled) {'SOC SOAR response identity; delegated: enable/disable user, force password change at next logon, edit group membership'}
+        else {'SOC SOAR standby identity; response delegation not granted'}
     $secure = if ($name -eq 'soc_siem') { $SiemPassword } else { $SoarPassword }
     $plain = (New-Object Management.Automation.PSCredential('unused',$secure)).GetNetworkCredential().Password
     $passwordBytes = [Text.Encoding]::UTF8.GetBytes($plain)
@@ -86,7 +94,7 @@ foreach ($name in @('soc_siem','soc_soar')) {
         }
         New-ADUser -Name $name -SamAccountName $name -UserPrincipalName "$name@$($domain.DNSRoot)" `
             -Path "CN=Users,$($domain.DistinguishedName)" -Description $description `
-            -AccountPassword $secure -Enabled $expectedEnabled -ChangePasswordAtLogon $false -PasswordNeverExpires $false
+            -AccountPassword $secure -Enabled $expectedEnabled -ChangePasswordAtLogon $false -PasswordNeverExpires $true
         $Ansible.Changed = $true
         $account = Get-ADUser $name -Properties Description,MemberOf,PrimaryGroupID,Enabled,ObjectGUID,UserPrincipalName
         $record.object_guid = $account.ObjectGUID.ToString()
@@ -100,5 +108,31 @@ foreach ($name in @('soc_siem','soc_soar')) {
         object_guid=$account.ObjectGUID.ToString(); enabled=$account.Enabled; additional_groups=@($account.MemberOf);
         domain_sid=$domain.DomainSID.Value}
 }
-[pscustomobject]@{domain=$domain.DNSRoot; accounts=$rows; response_delegation=$false} | ConvertTo-Json -Depth 5 -Compress
+if ($SoarEnabled) {
+    # The Shuffle AD workflows need these rights. Members of protected groups such as Domain Admins do not inherit them.
+    $sid = (Get-ADUser soc_soar).SID
+    $user = [Guid]'bf967aba-0de6-11d0-a285-00aa003049e2'
+    $group = [Guid]'bf967a9c-0de6-11d0-a285-00aa003049e2'
+    $entry = [ADSI]"LDAP://$($domain.DistinguishedName)"
+    $entry.psbase.Options.SecurityMasks = 'Dacl'
+    $security = $entry.psbase.ObjectSecurity
+    $granted = $false
+    foreach ($right in @(
+        @('WriteProperty', 'bf967a68-0de6-11d0-a285-00aa003049e2', $user),  # userAccountControl
+        @('WriteProperty', 'bf967a0a-0de6-11d0-a285-00aa003049e2', $user),  # pwdLastSet
+        @('ExtendedRight', '00299570-246d-11d0-a768-00aa006e0529', $user),  # Reset Password
+        @('WriteProperty', 'bf9679c0-0de6-11d0-a285-00aa003049e2', $group)  # member
+    )) {
+        $present = @($security.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' -and $_.ActiveDirectoryRights -eq $right[0] -and
+            $_.ObjectType -eq $right[1] -and $_.InheritedObjectType -eq $right[2] -and $_.InheritanceType -eq 'Descendents' })
+        if ($present.Count -eq 0) {
+            $security.AddAccessRule((New-Object DirectoryServices.ActiveDirectoryAccessRule(
+                $sid, $right[0], 'Allow', [Guid]$right[1], 'Descendents', $right[2])))
+            $granted = $true
+        }
+    }
+    if ($granted) { $entry.psbase.CommitChanges(); $Ansible.Changed = $true }
+}
+[pscustomobject]@{domain=$domain.DNSRoot; accounts=$rows; response_delegation=$SoarEnabled} | ConvertTo-Json -Depth 5 -Compress
 } finally { $lock.Dispose() }

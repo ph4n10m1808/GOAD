@@ -369,6 +369,7 @@
                     "password"    : "YouWillNotKerboroast1ngMeeeeee",
                     "city"        : "-",
                     "description" : "sql service",
+                    "password_never_expires" : true,
                     "groups"      : [],
                     "path"        : "CN=Users,DC=North,DC=sevenkingdoms,DC=local",
                     "spns"        : ["MSSQLSvc/castelblack.north.sevenkingdoms.local:1433","MSSQLSvc/castelblack.north.sevenkingdoms.local"]

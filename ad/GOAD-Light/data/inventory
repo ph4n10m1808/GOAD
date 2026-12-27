@@ -4,9 +4,11 @@ domain_name=GOAD-Light
 ; administrator user
 admin_user=administrator
 ; Root PDC uses external NTP; members retain the native domain hierarchy.
-goad_root_ntp_peers=0.pool.ntp.org,1.pool.ntp.org,2.pool.ntp.org
+goad_root_ntp_peers=0.vn.pool.ntp.org,1.vn.pool.ntp.org,2.vn.pool.ntp.org
 ; Explicit operator intent; response delegation remains separate.
 goad_soc_soar_enabled=true
+; AD refuses "change password at next logon" while this flag is set. The domain policy never expires passwords by age.
+ad_password_never_expires=false
 ; Host-local Packetbeat protocol analysis on the AD NIC of all four guests supplements Zeek.
 goad_packetbeat_enabled=true
 
@@ -14,7 +16,7 @@ force_dns_server=yes
 dns_server=1.1.1.1
 
 ;dns server forwarder
-dns_server_forwarder=8.8.8.8,1.1.1.1
+dns_server_forwarder=8.8.8.8,8.8.4.4
 
 ; winrm connection (windows)
 ansible_user=vagrant
@@ -115,8 +117,8 @@ srv02
 
 ; allow computer update
 ; usage : update.yml
+; srv02 stays out: the December 2026 .NET update removes CVE-2026-142748, which the lab needs
 [update]
-srv02
 
 ; disable update
 ; usage : update.yml

@@ -132,7 +132,7 @@ for extension in "${extensions[@]}"; do
     ws01)
       add_box mayfly/windows10 "${GOAD_MAYFLY_WIN10_VERSION:-}"
       ;;
-    elk|guacamole|lx01|wazuh)
+    elk|guacamole|lx01)
       add_box bento/ubuntu-22.04 "${GOAD_BENTO_UBUNTU2204_VERSION:-}"
       ;;
     *)

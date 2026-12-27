@@ -34,7 +34,7 @@
           when:
             - item.ipv4.address is match('^192[.]168[.]50[.][0-9]{1,3}$')
             - goad_soc_ip is not defined or item.ipv4.address == goad_soc_ip
-            - item.default_gateway | default('') == '192.168.50.1'
+            - item.default_gateway | default('') == '192.168.50.3'
           loop: "{{ ansible_interfaces }}"
 
         - name: find nat_adapter from the non-lab default gateway

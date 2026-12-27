@@ -11,13 +11,44 @@
   delegate_to: localhost
   become: false
 
+# A rebuilt lab must keep the passwords that Fleet and Shuffle already use. Without these files, new ones are generated.
+- name: Look for the passwords the SOC already uses
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ soc_accounts_siem_env }}"
+    - "{{ soc_accounts_soar_json }}"
+  delegate_to: localhost
+  become: false
+  register: soc_accounts_sources
+
+- name: Read the passwords the SOC already uses
+  ansible.builtin.set_fact:
+    soc_accounts_saved_siem: "{{ (lookup('ansible.builtin.file', soc_accounts_siem_env) | regex_findall('(?m)^AD_ENTITY_ANALYTICS_PASSWORD=(.+)$') | first | default('')) if soc_accounts_sources.results[0].stat.exists else '' }}"
+    soc_accounts_saved_soar: "{{ ((lookup('ansible.builtin.file', soc_accounts_soar_json) | from_json).domains[soc_accounts_domain].password | default('')) if soc_accounts_sources.results[1].stat.exists else '' }}"
+  no_log: true
+
+- name: Give a new instance the passwords the SOC already uses
+  ansible.builtin.copy:
+    content: "{{ item.password }}\n"
+    dest: "{{ goad_instance_dir }}/.soc-credentials/{{ item.name }}.password"
+    mode: '0600'
+    force: false
+  loop:
+    - { name: soc_siem, password: "{{ soc_accounts_saved_siem }}" }
+    - { name: "{{ soc_accounts_soar_file }}", password: "{{ soc_accounts_saved_soar }}" }
+  when: item.password | length > 0
+  delegate_to: localhost
+  become: false
+  no_log: true
+
 - name: Retain private generated passwords without rotating existing values
   ansible.builtin.set_fact:
     soc_siem_initial_password: "{{ lookup('ansible.builtin.password', goad_instance_dir ~ '/.soc-credentials/soc_siem.password length=64 chars=ascii_letters,digits,punctuation') }}"
-    soc_soar_initial_password: "{{ lookup('ansible.builtin.password', goad_instance_dir ~ '/.soc-credentials/soc_soar.password length=64 chars=ascii_letters,digits,punctuation') }}"
+    soc_soar_initial_password: "{{ lookup('ansible.builtin.password', goad_instance_dir ~ '/.soc-credentials/' ~ soc_accounts_soar_file ~ '.password length=64 chars=ascii_letters,digits,punctuation') }}"
   no_log: true
 
-- name: Create or verify the two unprivileged SOC Active Directory identities
+- name: Create or verify the SOC Active Directory identities of this domain
   ansible.windows.win_powershell:
     script: "{{ lookup('file', playbook_dir ~ '/../extensions/elastic_agent/ansible/roles/elastic_agent_windows/files/Initialize-SocAD-ServiceAccounts.ps1') }}"
     parameters:
@@ -38,7 +69,7 @@
 - name: Save only nonsecret account identity readback on the controller
   ansible.builtin.copy:
     content: "{{ soc_ad_account_readback.output | last }}"
-    dest: "{{ goad_instance_dir }}/.soc-credentials/account-identities.json"
+    dest: "{{ goad_instance_dir }}/.soc-credentials/account-identities.{{ soc_accounts_domain }}.json"
     mode: '0600'
   delegate_to: localhost
   become: false

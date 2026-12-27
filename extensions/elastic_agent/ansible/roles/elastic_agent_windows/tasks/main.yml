@@ -73,14 +73,14 @@
         dest: '{{ elastic_agent_staging_dir }}'
         creates: '{{ elastic_agent_staging_dir }}\{{ elastic_agent_archive_name }}\elastic-agent.exe'
 
+    # Agent 9.6.0 reads the token only from this argument. Without it, a non-interactive install stays standalone and returns 0.
     - name: Install and enroll Elastic Agent
       ansible.windows.win_command: >-
         "{{ elastic_agent_staging_dir }}\{{ elastic_agent_archive_name }}\elastic-agent.exe"
         install --non-interactive
         --url={{ elastic_agent_fleet_url | ansible.windows.quote }}
         --certificate-authorities={{ elastic_agent_ca_path | ansible.windows.quote }}
-      environment:
-        FLEET_ENROLLMENT_TOKEN: '{{ elastic_agent_enrollment_token }}'
+        --enrollment-token={{ elastic_agent_enrollment_token | ansible.windows.quote }}
       register: elastic_agent_install_result
       changed_when: elastic_agent_install_result.rc == 0
       failed_when: false
@@ -112,8 +112,7 @@
     "{{ elastic_agent_install_dir }}\elastic-agent.exe" enroll --force
     --url={{ elastic_agent_fleet_url | ansible.windows.quote }}
     --certificate-authorities={{ elastic_agent_ca_path | ansible.windows.quote }}
-  environment:
-    FLEET_ENROLLMENT_TOKEN: '{{ elastic_agent_enrollment_token }}'
+    --enrollment-token={{ elastic_agent_enrollment_token | ansible.windows.quote }}
   when:
     - elastic_agent_service.exists
     - elastic_agent_reenroll | bool or (elastic_agent_saved_hash.content | default('') | b64decode | trim) != elastic_agent_enrollment_hash
@@ -186,6 +185,30 @@
     name: Elastic Agent
     start_mode: auto
     state: "{{ 'restarted' if (elastic_agent_enroll is changed or elastic_agent_packetbeat_restart.stat.isreg | default(false)) else 'started' }}"
+
+# Elastic Agent 9.6.0 drops every osqueryd flag whose path has a space (elastic/beats#55102), so osqueryd loses
+# --extensions_autoload and stops with exit status 78. It then reads its default list, which this file provides.
+# Fixed in 9.6.1: the task removes the file on any other version.
+# Keep it before the health check, which cannot pass while osqueryd is stopped.
+- name: Let osqueryd load the Elastic extension on Elastic Agent 9.6.0
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $list = 'C:\Program Files\osquery\extensions.load'
+      $extension = Get-ChildItem 'C:\Program Files\Elastic\Agent\data\elastic-agent-9.6.0-*\components\osquery-extension.exe' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      $current = if (Test-Path $list) { (Get-Content $list -Raw).Trim() }
+      if (-not $extension) {
+        if ($current -like 'C:\Program Files\Elastic\Agent\data\elastic-agent-9.6.0-*') { Remove-Item $list; $Ansible.Changed = $true }
+        return
+      }
+      if ($current -eq $extension.FullName) { return }
+      if ($current) { throw "$list belongs to another osquery installation" }
+      New-Item -ItemType Directory (Split-Path $list) -Force | Out-Null
+      [IO.File]::WriteAllText($list, $extension.FullName)
+      Restart-Service 'Elastic Agent'
+      $Ansible.Changed = $true
 
 - name: Verify local agent health
   ansible.windows.win_shell: |

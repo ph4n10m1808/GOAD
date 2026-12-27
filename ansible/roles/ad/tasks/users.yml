@@ -9,7 +9,7 @@
     firstname: "{{item.value.firstname}}"
     surname: "{{ item.value.surname | default(item.value.firstname) }}"
     password: "{{ item.value.password }}"
-    password_never_expires: yes
+    password_never_expires: "{{ item.value.password_never_expires | default(ad_password_never_expires | default(true)) | bool }}"
     state: present
     path: "{{item.value.path}}"
     description: "{{item.value.description | default('-')}}"
