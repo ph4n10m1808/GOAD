@@ -1,0 +1,5 @@
+- name: Install the Wazuh agent on Windows domain machines
+  hosts: wazuh_agent_targets
+  gather_facts: false
+  roles:
+    - wazuh_agent_windows

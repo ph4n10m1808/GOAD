@@ -1,0 +1,7 @@
+{
+    "name": "shuffle_agent",
+    "description": "Install the Shuffle host agent (Orborus sensor mode) on Windows domain machines",
+    "machines": [],
+    "compatibility": ["*"],
+    "impact": "Install an agent that runs as SYSTEM; response mode full lets Shuffle administrators run any command on every target"
+}

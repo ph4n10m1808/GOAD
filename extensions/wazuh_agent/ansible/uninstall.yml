@@ -1,0 +1,15 @@
+- name: Remove the Wazuh agent from Windows domain machines
+  hosts: wazuh_agent_targets
+  gather_facts: false
+  tasks:
+    - name: Uninstall the agent package
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          $products = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Wazuh Agent' })
+          $Ansible.Changed = $products.Count -gt 0
+          foreach ($product in $products) {
+              $run = Start-Process msiexec.exe -ArgumentList '/x', $product.PSChildName, '/qn', '/norestart' -Wait -PassThru
+              if ($run.ExitCode -notin 0, 3010) { throw "msiexec exited with code $($run.ExitCode)" }
+          }

@@ -1,0 +1,136 @@
+- name: Check the Wazuh connection values
+  ansible.builtin.assert:
+    that:
+      - wazuh_agent_manager is match('^[A-Za-z0-9.-]+$')
+      - wazuh_agent_group is match('^[A-Za-z0-9_.-]+$')
+      - wazuh_agent_ca_file is file
+      - wazuh_agent_password_file is file
+      - wazuh_agent_response_dir == '' or wazuh_agent_response_dir is directory
+      - wazuh_agent_restore_dir == '' or wazuh_agent_restore_dir is directory
+    fail_msg: Set WAZUH_AGENT_MANAGER, WAZUH_AGENT_CA_FILE and WAZUH_AGENT_PASSWORD_FILE first (see extensions/wazuh_agent/README.md).
+    quiet: true
+
+# The lab guests have no Internet access: download once on the controller and check the pinned digest.
+- name: Download the agent on the controller
+  ansible.builtin.get_url:
+    url: '{{ wazuh_agent_url }}'
+    dest: '/tmp/wazuh-agent-{{ wazuh_agent_version }}.msi'
+    checksum: 'sha512:{{ wazuh_agent_sha512 }}'
+    mode: '0600'
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
+  run_once: true
+
+- name: Copy the enrollment CA
+  ansible.windows.win_copy:
+    src: '{{ wazuh_agent_ca_file }}'
+    dest: '{{ wazuh_agent_ca_path }}'
+
+- name: Copy the agent package
+  ansible.windows.win_copy:
+    src: '/tmp/wazuh-agent-{{ wazuh_agent_version }}.msi'
+    dest: 'C:\Windows\Temp\wazuh-agent-{{ wazuh_agent_version }}.msi'
+
+# The package writes ossec.conf from these properties and leaves the service stopped.
+- name: Install the agent package
+  ansible.windows.win_package:
+    path: 'C:\Windows\Temp\wazuh-agent-{{ wazuh_agent_version }}.msi'
+    arguments:
+      - 'WAZUH_MANAGER={{ wazuh_agent_manager }}'
+      - 'WAZUH_REGISTRATION_SERVER={{ wazuh_agent_manager }}'
+      - 'WAZUH_REGISTRATION_CA={{ wazuh_agent_ca_path }}'
+      - 'WAZUH_AGENT_GROUP={{ wazuh_agent_group }}'
+    state: present
+  register: wazuh_agent_package
+
+- name: Read the current agent key
+  ansible.windows.win_stat:
+    path: '{{ wazuh_agent_dir }}\client.keys'
+    get_checksum: false
+  register: wazuh_agent_key
+
+# The saved key keeps the agent ID after a rebuild; without it the agent enrolls and gets a new ID.
+- name: Restore the saved agent key
+  ansible.windows.win_copy:
+    src: '{{ wazuh_agent_restore_dir }}/{{ inventory_hostname }}/client.keys'
+    dest: '{{ wazuh_agent_dir }}\client.keys'
+  when:
+    - wazuh_agent_restore_dir != ''
+    - (wazuh_agent_restore_dir ~ '/' ~ inventory_hostname ~ '/client.keys') is file
+    - wazuh_agent_key.stat.size | default(0) == 0
+  register: wazuh_agent_key_restored
+  no_log: true
+
+- name: Write the enrollment password
+  ansible.windows.win_copy:
+    src: '{{ wazuh_agent_password_file }}'
+    dest: '{{ wazuh_agent_dir }}\authd.pass'
+  register: wazuh_agent_password
+  no_log: true
+
+- name: Limit the secrets to SYSTEM and Administrators
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: '{{ wazuh_agent_dir }}'
+    script: |
+      param([string]$Dir)
+      $Ansible.Changed = $false
+      foreach ($name in 'authd.pass', 'client.keys') {
+          if (-not (Test-Path -LiteralPath "$Dir\$name")) { continue }
+          icacls "$Dir\$name" /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "icacls failed for $name" }
+      }
+
+- name: Copy the response scripts
+  ansible.windows.win_copy:
+    src: '{{ item }}'
+    dest: '{{ wazuh_agent_dir }}\active-response\bin\'
+  loop: "{{ query('ansible.builtin.fileglob', wazuh_agent_response_dir ~ '/soc-*.cmd', wazuh_agent_response_dir ~ '/soc-*.ps1') if wazuh_agent_response_dir else [] }}"
+  loop_control:
+    label: '{{ item | basename }}'
+
+- name: Restore the response tools
+  when:
+    - wazuh_agent_restore_dir != ''
+    - (wazuh_agent_restore_dir ~ '/' ~ inventory_hostname ~ '/soc-tools.zip') is file
+  block:
+    - name: Copy the saved tools
+      ansible.windows.win_copy:
+        src: '{{ wazuh_agent_restore_dir }}/{{ inventory_hostname }}/soc-tools.zip'
+        dest: 'C:\Windows\Temp\soc-tools.zip'
+
+    - name: Extract the saved tools
+      community.windows.win_unzip:
+        src: 'C:\Windows\Temp\soc-tools.zip'
+        dest: 'C:\ProgramData'
+        creates: 'C:\ProgramData\soc-tools'
+
+- name: Start the agent
+  ansible.windows.win_service:
+    name: WazuhSvc
+    start_mode: auto
+    state: "{{ 'restarted' if wazuh_agent_package is changed or wazuh_agent_key_restored is changed or wazuh_agent_password is changed else 'started' }}"
+
+- name: Wait until the manager accepts the agent
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: '{{ wazuh_agent_dir }}'
+    script: |
+      param([string]$Dir)
+      $Ansible.Changed = $false
+      $deadline = (Get-Date).AddSeconds(120)
+      do {
+          Start-Sleep -Seconds 5
+          $state = [string](Get-Content -LiteralPath "$Dir\wazuh-agent.state" -Raw -ErrorAction SilentlyContinue)
+          $connected = $state -match "status='connected'"
+      } until ($connected -or (Get-Date) -gt $deadline)
+      $id = ([string](Get-Content -LiteralPath "$Dir\client.keys" -TotalCount 1 -ErrorAction SilentlyContinue) -split ' ')[0..1] -join ' '
+      $Ansible.Failed = -not $connected
+      $Ansible.Result = @{ connected = $connected; agent = $id; last_log = @(Get-Content -LiteralPath "$Dir\ossec.log" -Tail 3 -ErrorAction SilentlyContinue) }
+  register: wazuh_agent_check
+
+- name: Show the agent state
+  ansible.builtin.debug:
+    var: wazuh_agent_check.result

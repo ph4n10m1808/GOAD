@@ -1,0 +1,26 @@
+- name: Remove the Shuffle host agent from Windows domain machines
+  hosts: shuffle_agent_targets
+  gather_facts: false
+  vars_files:
+    - roles/shuffle_agent_windows/defaults/main.yml
+  tasks:
+    - name: Stop and remove the agent task, process and files
+      ansible.windows.win_powershell:
+        parameters:
+          Task: '{{ shuffle_agent_task }}'
+          Dir: '{{ shuffle_agent_dir }}'
+        script: |
+          param([string]$Task, [string]$Dir)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          if (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue) {
+              Stop-ScheduledTask -TaskName $Task
+              Unregister-ScheduledTask -TaskName $Task -Confirm:$false
+              $Ansible.Changed = $true
+          }
+          Get-Process -Name orborus-agent -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Dir\*" } | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          if (Test-Path -LiteralPath $Dir) {
+              Remove-Item -LiteralPath $Dir -Recurse -Force
+              $Ansible.Changed = $true
+          }

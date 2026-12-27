@@ -1,0 +1,13 @@
+# Connection values come from the environment, so the group key is not saved in the instance workspace.
+shuffle_agent_base_url: "{{ lookup('ansible.builtin.env', 'SHUFFLE_AGENT_BASE_URL') }}"
+shuffle_agent_queue: "{{ lookup('ansible.builtin.env', 'SHUFFLE_AGENT_QUEUE') }}"
+shuffle_agent_org_id: "{{ lookup('ansible.builtin.env', 'SHUFFLE_AGENT_ORG_ID') }}"
+shuffle_agent_auth: "{{ lookup('ansible.builtin.env', 'SHUFFLE_AGENT_AUTH') }}"
+# full: any command as SYSTEM; controlled: predefined scripts only; false: inventory only.
+shuffle_agent_response_actions: "{{ lookup('ansible.builtin.env', 'SHUFFLE_AGENT_RESPONSE_ACTIONS') or 'controlled' }}"
+shuffle_agent_poll_seconds: 10
+shuffle_agent_version: v0.0.9
+shuffle_agent_sha256: 3d044ae81ff9160b8e3d0de73b5c676f5e090f8269e34566ba2091a722b4fcfa
+shuffle_agent_url: 'https://github.com/Shuffle/orborus/releases/download/{{ shuffle_agent_version }}/orborus-agent-windows-amd64.exe'
+shuffle_agent_dir: 'C:\ProgramData\orborus'
+shuffle_agent_task: orborus-agent

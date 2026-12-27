@@ -1,0 +1,15 @@
+# Connection values come from the environment, so no secret is saved in the instance workspace.
+wazuh_agent_manager: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_MANAGER') }}"
+wazuh_agent_group: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_GROUP') or 'default' }}"
+# Files on the controller. The CA checks the manager's enrollment certificate.
+wazuh_agent_ca_file: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_CA_FILE') }}"
+wazuh_agent_password_file: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_PASSWORD_FILE') }}"
+# Optional. RESPONSE_DIR holds soc-*.cmd and soc-*.ps1. RESTORE_DIR holds <host>/client.keys and <host>/soc-tools.zip.
+wazuh_agent_response_dir: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_RESPONSE_DIR') }}"
+wazuh_agent_restore_dir: "{{ lookup('ansible.builtin.env', 'WAZUH_AGENT_RESTORE_DIR') }}"
+# Keep the agent at or below the manager version.
+wazuh_agent_version: 4.14.12
+wazuh_agent_sha512: 23c5081ba15cafbd33034476bea54f29871d11672129334179b3ed1edd0e3a2aedf12625d3c53df384c1ce8392a33708e22a7fc80abd100073f51d7f5367d693
+wazuh_agent_url: 'https://packages.wazuh.com/4.x/windows/wazuh-agent-{{ wazuh_agent_version }}-1.msi'
+wazuh_agent_dir: 'C:\Program Files (x86)\ossec-agent'
+wazuh_agent_ca_path: 'C:\ProgramData\soc-wazuh-ca.crt'

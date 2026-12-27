@@ -1,0 +1,7 @@
+{
+    "name": "wazuh_agent",
+    "description": "Install the Wazuh agent on Windows domain machines and connect it to an existing manager",
+    "machines": [],
+    "compatibility": ["*"],
+    "impact": "Install an agent that runs as SYSTEM; the manager can run its active-response commands on every target"
+}

@@ -1,0 +1,5 @@
+- name: Install the Shuffle host agent on Windows domain machines
+  hosts: shuffle_agent_targets
+  gather_facts: false
+  roles:
+    - shuffle_agent_windows

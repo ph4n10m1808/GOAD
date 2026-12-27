@@ -1,0 +1,127 @@
+# Only variable names leave this task, never their values.
+- name: Find missing or invalid Shuffle connection values
+  ansible.builtin.set_fact:
+    shuffle_agent_invalid: >-
+      {{ ([] if shuffle_agent_base_url is match('^https://[A-Za-z0-9./:_-]+$') else ['SHUFFLE_AGENT_BASE_URL'])
+         + ([] if shuffle_agent_queue is match('^[A-Za-z0-9_-]+$') else ['SHUFFLE_AGENT_QUEUE'])
+         + ([] if shuffle_agent_org_id is match('^[0-9a-f-]{36}$') else ['SHUFFLE_AGENT_ORG_ID'])
+         + ([] if shuffle_agent_auth is match('^[A-Za-z0-9-]{16,}$') else ['SHUFFLE_AGENT_AUTH'])
+         + ([] if shuffle_agent_response_actions in ['full', 'controlled', 'false'] else ['SHUFFLE_AGENT_RESPONSE_ACTIONS']) }}
+  no_log: true
+
+- name: Check the Shuffle connection values
+  ansible.builtin.assert:
+    that: shuffle_agent_invalid | length == 0
+    fail_msg: "Missing or invalid environment variables: {{ shuffle_agent_invalid | join(', ') }}. See extensions/shuffle_agent/README.md."
+    quiet: true
+
+# The lab guests have no Internet access: download once on the controller and check the publisher's digest.
+- name: Download the agent on the controller
+  ansible.builtin.get_url:
+    url: '{{ shuffle_agent_url }}'
+    dest: '/tmp/orborus-agent-{{ shuffle_agent_version }}.exe'
+    checksum: 'sha256:{{ shuffle_agent_sha256 }}'
+    mode: '0600'
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
+  run_once: true
+
+- name: Create the agent directory for SYSTEM and Administrators only
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: '{{ shuffle_agent_dir }}'
+    script: |
+      param([string]$Dir)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = -not (Test-Path -LiteralPath $Dir)
+      if ($Ansible.Changed) { [IO.Directory]::CreateDirectory($Dir) | Out-Null }
+      # Well-known SIDs: SYSTEM and Administrators. The run script holds the group key.
+      icacls $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
+
+- name: Read the installed agent
+  ansible.windows.win_stat:
+    path: '{{ shuffle_agent_dir }}\orborus-agent.exe'
+    checksum_algorithm: sha256
+  register: shuffle_agent_binary
+
+- name: Stop a running agent before replacing its binary
+  ansible.windows.win_powershell:
+    script: |
+      Stop-ScheduledTask -TaskName '{{ shuffle_agent_task }}' -ErrorAction SilentlyContinue
+      Get-Process -Name orborus-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+      Start-Sleep -Seconds 2
+  when: shuffle_agent_binary.stat.checksum | default(shuffle_agent_sha256) != shuffle_agent_sha256
+
+- name: Copy the agent
+  ansible.windows.win_copy:
+    src: '/tmp/orborus-agent-{{ shuffle_agent_version }}.exe'
+    dest: '{{ shuffle_agent_dir }}\orborus-agent.exe'
+  register: shuffle_agent_copy
+
+# Values go through the environment: arguments would show the key in process lists and Sysmon events.
+- name: Write the run script
+  ansible.windows.win_copy:
+    dest: '{{ shuffle_agent_dir }}\run-agent.ps1'
+    content: |
+      $env:BASE_URL = '{{ shuffle_agent_base_url }}'
+      $env:ENVIRONMENT_NAME = '{{ shuffle_agent_queue }}'
+      $env:ORG = '{{ shuffle_agent_org_id }}'
+      $env:AUTH = '{{ shuffle_agent_auth }}'
+      $env:SHUFFLE_RESPONSE_ACTIONS = '{{ shuffle_agent_response_actions }}'
+      $env:SHUFFLE_ORBORUS_PULL_TIME = '{{ shuffle_agent_poll_seconds }}'
+      $p = Start-Process -FilePath '{{ shuffle_agent_dir }}\orborus-agent.exe' -ArgumentList '--sensor_mode=true' `
+        -WorkingDirectory '{{ shuffle_agent_dir }}' -WindowStyle Hidden -PassThru -Wait `
+        -RedirectStandardOutput '{{ shuffle_agent_dir }}\out.log' -RedirectStandardError '{{ shuffle_agent_dir }}\agent.log'
+      exit $p.ExitCode
+  register: shuffle_agent_script
+  no_log: true
+
+- name: Register and start the agent task
+  ansible.windows.win_powershell:
+    parameters:
+      Task: '{{ shuffle_agent_task }}'
+      Dir: '{{ shuffle_agent_dir }}'
+      Restart: '{{ shuffle_agent_copy is changed or shuffle_agent_script is changed }}'
+    script: |
+      param([string]$Task, [string]$Dir, [bool]$Restart)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue)) {
+          $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Dir\run-agent.ps1`""
+          $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+          Register-ScheduledTask -TaskName $Task -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -User 'SYSTEM' -RunLevel Highest | Out-Null
+          $Ansible.Changed = $true
+      }
+      if ($Restart -or -not (Get-Process -Name orborus-agent -ErrorAction SilentlyContinue)) {
+          Stop-ScheduledTask -TaskName $Task
+          Get-Process -Name orborus-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Start-ScheduledTask -TaskName $Task
+          $Ansible.Changed = $true
+      }
+
+# The first poll comes about a minute after the start, once the agent has listed the installed software.
+- name: Wait until Shuffle accepts the agent
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: '{{ shuffle_agent_dir }}'
+    script: |
+      param([string]$Dir)
+      $Ansible.Changed = $false
+      $deadline = (Get-Date).AddSeconds(180)
+      do {
+          Start-Sleep -Seconds 5
+          $log = @(Get-Content -LiteralPath "$Dir\agent.log" -ErrorAction SilentlyContinue)
+          $accepted = [bool]($log -match 'Got statuscode 200 from backend')
+      } until ($accepted -or (Get-Date) -gt $deadline)
+      $running = [bool](Get-Process -Name orborus-agent -ErrorAction SilentlyContinue)
+      $Ansible.Failed = -not ($accepted -and $running)
+      $Ansible.Result = @{ running = $running; accepted = $accepted; last_log = @($log | Select-Object -Last 3) }
+  register: shuffle_agent_check
+
+- name: Show the agent state
+  ansible.builtin.debug:
+    var: shuffle_agent_check.result

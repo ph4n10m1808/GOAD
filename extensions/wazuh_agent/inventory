@@ -1,0 +1,3 @@
+; Agent-only extension: no additional VM.
+[wazuh_agent_targets:children]
+domain
