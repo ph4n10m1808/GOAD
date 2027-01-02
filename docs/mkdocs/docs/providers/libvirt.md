@@ -226,7 +226,7 @@ Static guest addresses:
 
 The NIC is present from the first VM definition. Windows configures its static
 address after the VirtIO network transition, and verifies it again on later
-`vagrant up` runs. It receives the persistent gateway `192.168.50.3` with metric
+`vagrant up` runs. It receives the persistent gateway `192.168.50.2` with metric
 `2000`, so every NIC has a gateway while NAT remains preferred and the lab NIC
 remains the first fallback. DNS registration is disabled on the SOC NIC so its
 monitoring address is not published in AD DNS. GOAD-Light therefore does not

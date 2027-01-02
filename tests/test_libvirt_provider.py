@@ -208,7 +208,7 @@ class LibvirtProviderTest(unittest.TestCase):
 
             if lab_dir.name == "GOAD-Light":
                 self.assertEqual(rendered.count(':soc_network => "soc-dedicated-es-private"'), 3)
-                self.assertEqual(rendered.count(':soc_gateway => "192.168.50.3"'), 3)
+                self.assertEqual(rendered.count(':soc_gateway => "192.168.50.2"'), 3)
                 for address in ("192.168.50.20", "192.168.50.21", "192.168.50.22"):
                     self.assertEqual(rendered.count(f':soc_ip => "{address}"'), 1)
                 for mac in ("52:54:00:50:20:20", "52:54:00:50:20:21", "52:54:00:50:20:22"):
